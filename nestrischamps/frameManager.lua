@@ -1,24 +1,40 @@
-local playfield = require "nestrischamps.playfield"
-
 local frameManager = {}
 frameManager.frame = nil
+frameManager.dedupKey = nil
 
-function frameManager.update(time, gameNo, curPieceDas)
-    local score = getScore()
-    local lines = getLines()
-    local level = getLevel()
-    local preview = getNextPiece()
-    local instantDas = getInstantDas()
-    local curPiece = getCurPiece()
+function frameManager.update(ms, gameNo)
+    local tx, ty = getCurrentPosition()
+    local gym = isTetrisGym()
 
-    local statistics = {}
-    for i = 1, 7 do
-        statistics[i] = getPieceStatistic(i)
-    end
+    local frame = makeV5Frame({
+        subtype = 0,
+        playerNum = 0,
+        gameid = gameNo,
+        ctime = ms,
+        isPal = getIsPal(gym),
+        isInvisible = getIsInvisible(gym),
+        noNextPiece = getNoNextPiece(),
+        reservedFlag = false,
+        gameMode = getGameMode(),
+        gameModeState = getGameModeState(),
+        playState = getPieceState(),
+        frameCounter = getFrameCounter(),
+        score = getScore(gym),
+        lines = getLines(),
+        level = getLevel(),
+        autoRepeatX = getInstantDas(),
+        preview = getNextPiece(),
+        tetriminoOrientation = getCurrentPiece(),
+        completedRowXClear = getLineClearAnimation(),
+        tetriminoX = tx,
+        tetriminoY = ty,
+        completedRows = getRawCompletedRows(),
+        heldButtons = getHeldButtons(),
+        rawPlayfield = getRawPlayfield(),
+    })
 
-    local playfield = playfield.getBinaryString()
-
-    frameManager.frame = makeFrame(time, gameNo, score, lines, level, preview, playfield, statistics, curPiece, curPieceDas, instantDas)
+    frameManager.frame = frame
+    frameManager.dedupKey = v5DedupKey(frame)
 end
 
 return frameManager

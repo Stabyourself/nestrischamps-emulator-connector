@@ -1,64 +1,89 @@
-function getPieceState() -- pieceState is a thing for the current piece about which "routine" it's in, like piece dropping, line checks, line clears, etc
+local function readByteRangeString(address, length)
+    if memory.readbyterange then
+        local raw = memory.readbyterange(address, length)
+        if type(raw) == "string" then
+            return raw
+        elseif type(raw) == "table" then
+            local chars = {}
+            local offset = (raw[0] ~= nil) and 0 or 1
+            for i = 0, length - 1 do
+                chars[i + 1] = string.char((raw[i + offset] or 0) % 256)
+            end
+            return table.concat(chars)
+        end
+    end
+    local chars = {}
+    for i = 0, length - 1 do
+        chars[i + 1] = string.char((memory.readbyte(address + i) or 0) % 256)
+    end
+    return table.concat(chars)
+end
+
+local function bcdByte(b)
+    return math.floor(b / 16) * 10 + (b % 16)
+end
+
+function isTetrisGym()
+    return readByteRangeString(0x075B, 5) == "T-GYM"
+end
+
+function getPieceState() -- playState: current piece state (active, lock, clear animation, spawn, curtain, etc.)
     return memory.readbyte(0x0048)
 end
 
-function getGameState() -- gameState is a global thing for which menu/demo/gameplay you're in
+function getGameMode() -- gameMode: menu/demo/gameplay/etc. (4 = gameplay)
     return memory.readbyte(0x00C0)
 end
 
-function getGameModeState() -- gameModeState turns to 1 in a new game
+function getGameModeState() -- gameModeState: 0=init_bg, 1=init_state, 2=playing, 3=gameover, 7=pause
     return memory.readbyte(0x00A7)
 end
 
-function getScore()
-	local is_gym_v5 = memory.readbyterange(0x075B, 5) == "T-GYM"
-	if is_gym_v5 then
-		local byte1 = string.format("%x", memory.readbyte(0x000C))
-		local byte2 = string.format("%x", memory.readbyte(0x000D))
-		local byte3 = string.format("%x", memory.readbyte(0x000E))
-		local byte4 = string.format("%x", memory.readbyte(0x000F))
-		local score = math.floor(byte4 * 1000000 + byte3 * 10000 + byte2 * 100 + byte1) -- mesen likes to return floats
-		return score
-	end
+function getFrameCounter() -- 16-bit NES frame counter ($00B1..$00B2 LE)
+    return memory.readbyte(0x00B1) + memory.readbyte(0x00B2) * 256
+end
 
-	local scoreLeft = tonumber(string.format("%x", memory.readbyte(0x0055)))
+function getScore(gym)
+    if gym == nil then
+        gym = isTetrisGym()
+    end
+    if gym then
+        -- 4-byte BCD score ($000C..$000F), shared by TetrisGYM v5 and v6
+        local b1 = bcdByte(memory.readbyte(0x000C))
+        local b2 = bcdByte(memory.readbyte(0x000D))
+        local b3 = bcdByte(memory.readbyte(0x000E))
+        local b4 = bcdByte(memory.readbyte(0x000F))
+        return math.floor(b4 * 1000000 + b3 * 10000 + b2 * 100 + b1)
+    end
 
-	local scoreMiddle = tonumber(string.format("%x", memory.readbyte(0x0054)))
-
-	local scoreRight = tonumber(string.format("%x", memory.readbyte(0x0053)))
-
-	local score = scoreLeft*10000 + scoreMiddle*100 + scoreRight
-	return score
+    -- Vanilla NES Tetris 3-byte score ($0053..$0055); nibble math also supports hex scores A0..F9 (1.0M..1.59M)
+    local left = bcdByte(memory.readbyte(0x0055))
+    local middle = bcdByte(memory.readbyte(0x0054))
+    local right = bcdByte(memory.readbyte(0x0053))
+    return left * 10000 + middle * 100 + right
 end
 
 function getLines()
-	local linesLeft = tonumber(string.format("%x", memory.readbyte(0x0051)))
-	local linesRight = tonumber(string.format("%x", memory.readbyte(0x0050)))
-
-	local lines = linesLeft*100 + linesRight
-	return lines
+    local linesLeft = bcdByte(memory.readbyte(0x0051))
+    local linesRight = bcdByte(memory.readbyte(0x0050))
+    return linesLeft * 100 + linesRight
 end
 
 function getLevel()
-	return memory.readbyte(0x0044)
+    return memory.readbyte(0x0044)
 end
 
 function getNextPiece()
-    return PIECETABLE[memory.readbyte(0x00BF)+1]
+    return PIECETABLE[memory.readbyte(0x00BF) + 1] or 7
 end
 
-function getBlock(x, y)
-    local address = 0x400 + (x-1) + (y-1)*10
-
-    local block = memory.readbyte(address)
-
-    return PLAYFIELDGRAPHICTABLE[block] or "01"
+function getRawPlayfield()
+    return readByteRangeString(0x0400, 200)
 end
 
 function getCurrentPosition()
     local x = memory.readbyte(0x0040)
     local y = memory.readbyte(0x0041)
-
     return x, y
 end
 
@@ -66,50 +91,47 @@ function getCurrentPiece()
     return memory.readbyte(0x0042)
 end
 
-function getCurPiece()
-    curPiece = getCurrentPiece()
-    pieceID = PIECETABLE[curPiece+1]
-
-    if pieceId == nil then
-        pieceID = 7 -- 7 is 0b111 which represents null for transmission
-    end
-
-    return pieceID
-end
-
 function getInstantDas()
     return memory.readbyte(0x0046) -- autoRepeatX
 end
 
-function getLinesBeingCleared()
-    local linesBeingCleared = {}
+function getHeldButtons()
+    return memory.readbyte(0x00F7) -- heldButtons_player1
+end
 
-    for i = 0, 3 do
-        local num = memory.readbyte(0x004A + i)
+function getNoNextPiece()
+    return memory.readbyte(0x00DF) ~= 0 -- hideNextPiece
+end
 
-        if num ~= 0 then -- I have no idea what happens when you clear line 0x00. It uses 0x00 as "false"...
-            table.insert(linesBeingCleared, num+1)
-        end
+function getIsInvisible(gym)
+    if gym == nil then
+        gym = isTetrisGym()
     end
+    if gym then
+        return memory.readbyte(0x063B) ~= 0 -- invisibleFlag
+    end
+    return false
+end
 
-    return linesBeingCleared
+function getIsPal(gym)
+    if gym == nil then
+        gym = isTetrisGym()
+    end
+    if gym then
+        return memory.readbyte(0x0789) ~= 0 -- palFlag
+    end
+    return false
+end
+
+function getRawCompletedRows()
+    return {
+        memory.readbyte(0x004A),
+        memory.readbyte(0x004B),
+        memory.readbyte(0x004C),
+        memory.readbyte(0x004D),
+    }
 end
 
 function getLineClearAnimation()
-    return memory.readbyte(0x0052)
-end
-
-function getCurtainAnimation()
-    return memory.readbyte(0x0058)
-end
-
-function getPieceStatistic(pieceNum)
-    local address = 0x03F0 + (pieceNum-1)*2
-
-	local statisticLeft = tonumber(string.format("%x", memory.readbyte(address+1)))
-	local statisticRight = tonumber(string.format("%x", memory.readbyte(address)))
-
-	local statistic = statisticLeft*100 + statisticRight
-
-    return statistic
+    return memory.readbyte(0x0052) -- rowY / completedRowXClear
 end

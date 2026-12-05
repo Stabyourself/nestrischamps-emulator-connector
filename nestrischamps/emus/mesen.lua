@@ -5,12 +5,11 @@ function memory.readbyte(address)
 end
 
 function memory.readbyterange(address, bytes)
-    local str = ""
+    local chars = {}
     for i = 0, bytes - 1 do
-        local chr = string.char(memory.readbyte(address + i))
-        str = str .. chr
+        chars[i + 1] = string.char(memory.readbyte(address + i))
     end
-    return str
+    return table.concat(chars)
 end
 
 function print(...)
