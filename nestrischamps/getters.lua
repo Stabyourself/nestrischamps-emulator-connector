@@ -123,6 +123,23 @@ function getIsPal(gym)
     return false
 end
 
+function getIsReady(gym, gameMode)
+    if gym == nil then
+        gym = isTetrisGym()
+    end
+    if not gym then
+        return false
+    end
+    if gameMode == nil then
+        gameMode = getGameMode()
+    end
+    if gameMode ~= 3 then
+        return false
+    end
+    -- heartsAndReady ($0767): high nybble ($F0) = ready flag (toggled with Select on level menu)
+    return math.floor(memory.readbyte(0x0767) / 16) ~= 0
+end
+
 function getRawCompletedRows()
     return {
         memory.readbyte(0x004A),

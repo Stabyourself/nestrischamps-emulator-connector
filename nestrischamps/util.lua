@@ -71,12 +71,12 @@ function makeV5Frame(f)
     local b3 = gameid % 256
 
     local ctime = math.floor(f.ctime or 0) % 268435456 -- 28 bits
-    local reservedFlag = f.reservedFlag and 1 or 0
+    local isReady = f.isReady and 1 or 0
     local gameMode = (f.gameMode or 0) % 8
     local b4 = math.floor(ctime / 1048576) % 256
     local b5 = math.floor(ctime / 4096) % 256
     local b6 = math.floor(ctime / 16) % 256
-    local b7 = (ctime % 16) * 16 + reservedFlag * 8 + gameMode
+    local b7 = (ctime % 16) * 16 + isReady * 8 + gameMode
 
     local gms = (f.gameModeState or 0) % 16
     local ps = (f.playState or 0) % 16
@@ -133,7 +133,7 @@ function makeV5Frame(f)
     return header .. encodePlayfield2Bit(f.rawPlayfield or "")
 end
 
--- Build a deduplication key that ignores `ctime` and `frameCounter` (keeps reserved_flag | gameMode in byte 8)
+-- Build a deduplication key that ignores `ctime` and `frameCounter` (keeps is_ready | gameMode in byte 8)
 function v5DedupKey(frameStr)
     local b8Low = string.char(string.byte(frameStr, 8) % 16)
     return string.sub(frameStr, 1, 4)

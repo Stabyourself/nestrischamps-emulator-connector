@@ -5,6 +5,7 @@ frameManager.dedupKey = nil
 function frameManager.update(ms, gameNo)
     local tx, ty = getCurrentPosition()
     local gym = isTetrisGym()
+    local gameMode = getGameMode()
 
     local frame = makeV5Frame({
         subtype = 0,
@@ -14,8 +15,8 @@ function frameManager.update(ms, gameNo)
         isPal = getIsPal(gym),
         isInvisible = getIsInvisible(gym),
         noNextPiece = getNoNextPiece(),
-        reservedFlag = false,
-        gameMode = getGameMode(),
+        isReady = getIsReady(gym, gameMode),
+        gameMode = gameMode,
         gameModeState = getGameModeState(),
         playState = getPieceState(),
         frameCounter = getFrameCounter(),
