@@ -14,12 +14,11 @@ require("nestrischamps.emus." .. currentEmulator)
 print("Detected " .. currentEmulator .. " emulator.")
 
 
+require "nestrischamps.util"
 require "nestrischamps.variables"
 require "nestrischamps.lib.websocket"
 require "nestrischamps.getters"
-require "nestrischamps.util"
 local frameManager = require "nestrischamps.frameManager"
-local playfield = require "nestrischamps.playfield"
 local socket = require "socket.core"
 
 
@@ -28,6 +27,13 @@ function connect(url, secret) -- called by the emu plugin file
     if not url or not secret then
         print("Settings not found. You need to set up an environment.lua for Mesen and Bizhawk, see environment.lua.example")
         error()
+    end
+
+    local okGym, gymDetected = pcall(isTetrisGym)
+    if okGym and gymDetected then
+        print("Detected TetrisGYM ROM (BinaryFrame V5).")
+    else
+        print("Detected Vanilla NES Tetris ROM (BinaryFrame V5; scores > 1,599,999 require TetrisGYM).")
     end
 
     url = url .. "/" .. secret
@@ -49,135 +55,67 @@ function connect(url, secret) -- called by the emu plugin file
     end
 end
 
-local startTime = socket.gettime()*1000 -- questionable use of socket
-local lastFrame = startTime
-local gameNo = 1
-local pieceSpawnDas = 16
-local state = {}
-
-function newGameStarted()
-    gameNo = gameNo + 1
-
-    print("Started game #" .. gameNo)
-
-    state = {
-        pieceX = -1,
-        pieceY = -1,
-        pieceID = -1,
-    }
-
-    playfield.initialize()
-end
-
-
-local previousPieceState = -1
-local previousGameState = -1
-
-playfield.initialize()
-frameManager.update(0, gameNo, pieceSpawnDas)
+local HEARTBEAT_INTERVAL_MS = 1000
+local startTime = socket.gettime() * 1000
+local lastSentTime = -HEARTBEAT_INTERVAL_MS
+local lastDedupKey = nil
+local gameNo = 0
+local waitingForNewGameReset = false
+local previousGameMode = -1
 
 function loop()
-    local gameState = getGameState()
-    local pieceState = getPieceState()
-    local time = socket.gettime()*1000
+    local gameMode = getGameMode()
+    local gameModeState = getGameModeState()
+    local now = socket.gettime() * 1000
+    local ms = math.max(0, math.floor(now - startTime))
 
-    local newFrame = false
-    local resendFrame = false
-
-    if gameState == 4 then --ingame, rocket, highscoreentry
-        if previousGameState ~= 4 then -- possibly just started a game
-            if (getGameModeState() == 1) then -- new game is only ready when gameModeState transisions to 1
-                newGameStarted()
-            else
-                return
-            end
+    if gameMode == 4 then
+        if gameModeState <= 1 then
+            waitingForNewGameReset = true
+            previousGameMode = gameMode
+            return
         end
 
-        if pieceState == 1 then -- piece active
-            local stateChanged = false
-
-            if previousPieceState == 8 then -- line clear done
-                playfield.invalidate()
-                stateChanged = true
+        if gameModeState ~= 7 then
+            if waitingForNewGameReset then
+                -- Wait for gameplay to start and score reset to complete before assigning new gameid
+                if gameModeState ~= 2 or getScore() ~= 0 then
+                    previousGameMode = gameMode
+                    return
+                end
+                gameNo = gameNo + 1
+                waitingForNewGameReset = false
+                print("Started game #" .. gameNo)
+            elseif (gameNo == 0 or previousGameMode ~= 4) and gameModeState == 2 then
+                gameNo = gameNo + 1
+                print("Started game #" .. gameNo)
             end
+        end
+    else
+        waitingForNewGameReset = false
+    end
 
-            -- check if the state changed!
-            -- ways the state can change in pieceState 1:
-            --     pieceX or pieceY changed (movement)
-            --     currentPiece changes (rotation, piece entry)
+    previousGameMode = gameMode
 
-            local pieceX, pieceY = getCurrentPosition()
-            local pieceID = getCurrentPiece()
+    if not conn then
+        return
+    end
 
-            if pieceX ~= state.pieceX or pieceY ~= state.pieceY or pieceID ~= state.pieceID then
-                stateChanged = true
-            end
+    frameManager.update(ms, gameNo)
 
-            if stateChanged then
-                newFrame = true
-                playfield.invalidate()
-                playfield.update()
+    local dedupChanged = frameManager.dedupKey ~= lastDedupKey
+    local heartbeatDue = (now - lastSentTime) >= HEARTBEAT_INTERVAL_MS
 
-                -- update state cache
-                state.pieceX = pieceX
-                state.pieceY = pieceY
-                state.pieceID = pieceID
-            end
-
-        elseif pieceState == 4 or pieceState == 6 then -- line clear
-            if pieceState == 4 and previousPieceState ~= 4 then -- line clear go brrr
-                playfield.lineClearAnimation(getLinesBeingCleared())
-            end
-
-            if playfield.lineClearUpdate() then
-                newFrame = true
-            end
-
-        elseif pieceState == 5 then -- dummy frame, but we're abusing it for score update.
-            newFrame = true
-
-        elseif pieceState == 8 then -- piece spawn, record das value
-            pieceSpawnDas = getInstantDas()
-
-        elseif pieceState  == 10 then -- curtain + rocket
-            if previousPieceState ~= 10 then
-                playfield.curtainNum = 0
-            end
-
-            if playfield.curtainUpdate() then
-                playfield.invalidate()
-                playfield.update()
-                newFrame = true
-            end
-
+    if dedupChanged or heartbeatDue then
+        wssend(conn, 2, frameManager.frame)
+        lastDedupKey = frameManager.dedupKey
+        lastSentTime = now
+        if dedupChanged then
+            log("Sending V5 frame (" .. ms .. ")")
+        else
+            log("Sending V5 heartbeat (" .. ms .. ")")
         end
     end
-
-
-
-    -- send a frame every 5 seconds no matter what, to stop the connection from dying
-    if time - lastFrame >= 5000 then -- 5 seconds
-        resendFrame = true
-    end
-
-    if (newFrame or resendFrame) and conn then
-        local ms = math.floor(time - startTime)
-
-        if newFrame then
-            frameManager.update(ms, gameNo, pieceSpawnDas)
-            log("Sending new frame (" .. ms .. ")")
-        elseif resendFrame then
-            log("Resending an old frame.")
-        end
-
-        local success = wssend(conn, 2, frameManager.frame)
-        --todo: something if not success (reconnect? hcf?)
-
-        lastFrame = time
-    end
-
-    previousPieceState = pieceState
-    previousGameState = gameState
 end
 
 onLoad()
