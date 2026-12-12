@@ -19,6 +19,7 @@ local math = require "math"
 local string = require "string"
 local socket = require "socket.core"
 local bit = bit or require "nestrischamps.lib.bit"
+local unpack = table.unpack or unpack
 
 -- local ltn12 = require "ltn12"
 
@@ -68,6 +69,7 @@ function dump(t, seen)
 end
 
 local function L(msg, ...) -- luacheck: ignore 212
+	local arg = { ... }
 	local str
 	local level = 50
 	if type(msg) == "table" then
@@ -391,8 +393,8 @@ local function handle_control_frame( wsconn, opcode, data )
 		pcall( wsconn.msghandler, wsconn, false, "receiver error: closed",
 			unpack(wsconn.options.handler_args or {}) )
 	elseif opcode == 0x09 then
-		-- Ping. Reply with pong.
-		wssend( wsconn, 0x0a, "" )
+		-- Ping. Reply with pong, echoing ping payload per RFC 6455.
+		wssend( wsconn, 0x0a, data or "" )
 	elseif opcode == 0x0a then
 		-- Pong; no action
 	else
